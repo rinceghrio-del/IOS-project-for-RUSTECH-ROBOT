@@ -1,0 +1,62 @@
+name: Build iOS IPA (unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-ios:
+    # Libre ang macOS minutes kapag PUBLIC ang repo.
+    # Kung private, 10x ang billing (2,000 free min/month = ~200 macOS min).
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # Kasi hindi natin ni-commit ang ios/ folder, ginagawa natin ito sa runner.
+      # Kung may Mac ka at gusto mong i-commit ang ios/ folder, puwede mong
+      # i-skip ang step na ito at ilagay ang ios/ sa repo.
+      - name: Generate iOS platform files
+        run: |
+          flutter create --platforms=ios --org com.rustech --project-name rustech ios_gen
+          rm -rf ios
+          cp -R ios_gen/ios ./ios
+          rm -rf ios_gen
+
+      - name: Add iOS permissions
+        run: |
+          PLIST=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName FaceRobot" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Kailangan ng camera para sa robot vision.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Kailangan ng mikropono para sa voice commands.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'Kailangan para makausap ang ESP32 robot sa local WiFi.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST" || true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build unsigned iOS app
+        run: flutter build ios --release --no-codesign
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry RUSTECH-unsigned.ipa Payload
+          ls -lh RUSTECH-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustech-ios-ipa
+          path: RUSTECH-unsigned.ipa
+          retention-days: 30
